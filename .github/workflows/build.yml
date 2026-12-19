@@ -11,7 +11,6 @@ permissions:
   contents: write
 
 jobs:
-  # يستخرج index.html من أحدث zip للموقع في الجذر وينشره ليقرأه التطبيق (التحديث من الداخل)
   web:
     runs-on: ubuntu-latest
     steps:
@@ -34,24 +33,18 @@ jobs:
           gh release delete web-latest --yes --cleanup-tag || true
           gh release create web-latest release/index.html --latest=false --title "تحديث الويب" --notes "آخر index.html يقرأه التطبيق"
 
-  # يبني APK من الملف المرفوع داخل مجلد apk
   apk:
-    needs: web
-    if: always() && (github.event_name == 'workflow_dispatch' || github.event_name == 'push')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
       - name: Verify apk zip exists
-        id: check_apk
         run: |
           Z=$(ls apk/*.zip 2>/dev/null | sort -V | tail -1 || true)
           if [ -z "$Z" ]; then
-            echo "exists=false" >> "$GITHUB_OUTPUT"
             echo "لا يوجد ملف ZIP داخل مجلد apk"
             exit 1
           fi
-          echo "exists=true" >> "$GITHUB_OUTPUT"
           echo "ZIP_FILE=$Z" >> "$GITHUB_ENV"
           echo "Using $Z"
 
