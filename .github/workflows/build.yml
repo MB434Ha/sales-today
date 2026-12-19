@@ -21,7 +21,7 @@ jobs:
           Z=$(ls sales-app*.zip 2>/dev/null | sort -V | tail -1)
           if [ -z "$Z" ]; then echo "لا يوجد zip للموقع في الجذر"; exit 1; fi
           echo "Using $Z"
-          mkdir out release
+          mkdir -p out release
           unzip -q -o "$Z" -d out
           F=$(find out -name index.html | head -1)
           if [ -z "$F" ]; then echo "لا يوجد index.html داخل الملف"; exit 1; fi
@@ -36,25 +36,40 @@ jobs:
 
   # يبني APK من الملف المرفوع داخل مجلد apk
   apk:
-    if: github.event_name == 'workflow_dispatch' || contains(toJSON(github.event.commits), 'apk/')
+    needs: web
+    if: always() && (github.event_name == 'workflow_dispatch' || github.event_name == 'push')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
+      - name: Verify apk zip exists
+        id: check_apk
+        run: |
+          Z=$(ls apk/*.zip 2>/dev/null | sort -V | tail -1 || true)
+          if [ -z "$Z" ]; then
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "لا يوجد ملف ZIP داخل مجلد apk"
+            exit 1
+          fi
+          echo "exists=true" >> "$GITHUB_OUTPUT"
+          echo "ZIP_FILE=$Z" >> "$GITHUB_ENV"
+          echo "Using $Z"
+
       - name: Unzip the kit
         run: |
-          Z=$(ls apk/*.zip 2>/dev/null | sort -V | tail -1)
-          if [ -z "$Z" ]; then echo "لا يوجد zip داخل مجلد apk"; exit 1; fi
-          echo "Using $Z"
-          mkdir kit
-          unzip -q "$Z" -d kit
+          mkdir -p kit
+          unzip -q -o "$ZIP_FILE" -d kit
           if [ ! -d kit/android ]; then
-            D=$(find kit -maxdepth 2 -type d -name android | head -1)
-            if [ -z "$D" ]; then echo "لم أجد مجلد android داخل الملف"; exit 1; fi
+            D=$(find kit -maxdepth 3 -type d -name android | head -1 || true)
+            if [ -z "$D" ]; then
+              echo "لم أجد مجلد android داخل الملف"
+              ls -la kit
+              exit 1
+            fi
             P=$(dirname "$D")
-            mv "$P"/* kit/ 2>/dev/null || true
+            cp -r "$P"/. kit/
           fi
-          ls kit kit/android
+          ls -la kit kit/android
 
       - uses: actions/setup-java@v4
         with:
@@ -67,10 +82,20 @@ jobs:
 
       - name: Build release APK
         working-directory: kit/android
-        run: >
-          gradle assembleRelease --no-daemon
-          -PupdateUrl="https://github.com/${{ github.repository }}/releases/download/web-latest/index.html"
-          -Pvc=${{ github.run_number }}
+        run: |
+          gradle assembleRelease --no-daemon \
+            -PupdateUrl="https://github.com/${{ github.repository }}/releases/download/web-latest/index.html" \
+            -Pvc=${{ github.run_number }}
+
+      - name: Verify APK output
+        run: |
+          APK_PATH="kit/android/app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK_PATH" ]; then
+            echo "ملف APK غير موجود في المسار المتوقع"
+            find kit/android/app/build/outputs -type f || true
+            exit 1
+          fi
+          ls -lh "$APK_PATH"
 
       - uses: actions/upload-artifact@v4
         with:
