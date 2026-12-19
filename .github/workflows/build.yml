@@ -1,0 +1,86 @@
+name: Build APK and publish web update
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'sales-app*.zip'
+      - 'apk/*.zip'
+
+permissions:
+  contents: write
+
+jobs:
+  # يستخرج index.html من أحدث zip للموقع في الجذر وينشره ليقرأه التطبيق (التحديث من الداخل)
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract index.html
+        run: |
+          Z=$(ls sales-app*.zip 2>/dev/null | sort -V | tail -1)
+          if [ -z "$Z" ]; then echo "لا يوجد zip للموقع في الجذر"; exit 1; fi
+          echo "Using $Z"
+          mkdir out release
+          unzip -q -o "$Z" -d out
+          F=$(find out -name index.html | head -1)
+          if [ -z "$F" ]; then echo "لا يوجد index.html داخل الملف"; exit 1; fi
+          grep -q "const VERSION='" "$F"
+          cp "$F" release/index.html
+      - name: Publish web update
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete web-latest --yes --cleanup-tag || true
+          gh release create web-latest release/index.html --latest=false --title "تحديث الويب" --notes "آخر index.html يقرأه التطبيق"
+
+  # يبني APK من الملف المرفوع داخل مجلد apk
+  apk:
+    if: github.event_name == 'workflow_dispatch' || contains(toJSON(github.event.commits), 'apk/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unzip the kit
+        run: |
+          Z=$(ls apk/*.zip 2>/dev/null | sort -V | tail -1)
+          if [ -z "$Z" ]; then echo "لا يوجد zip داخل مجلد apk"; exit 1; fi
+          echo "Using $Z"
+          mkdir kit
+          unzip -q "$Z" -d kit
+          if [ ! -d kit/android ]; then
+            D=$(find kit -maxdepth 2 -type d -name android | head -1)
+            if [ -z "$D" ]; then echo "لم أجد مجلد android داخل الملف"; exit 1; fi
+            P=$(dirname "$D")
+            mv "$P"/* kit/ 2>/dev/null || true
+          fi
+          ls kit kit/android
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build release APK
+        working-directory: kit/android
+        run: >
+          gradle assembleRelease --no-daemon
+          -PupdateUrl="https://github.com/${{ github.repository }}/releases/download/web-latest/index.html"
+          -Pvc=${{ github.run_number }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sales-app-apk
+          path: kit/android/app/build/outputs/apk/release/app-release.apk
+
+      - name: Publish APK to Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp kit/android/app/build/outputs/apk/release/app-release.apk sales-app.apk
+          gh release delete apk-latest --yes --cleanup-tag || true
+          gh release create apk-latest sales-app.apk --latest=false --title "تطبيق أندرويد (APK)" --notes "آخر نسخة APK"
