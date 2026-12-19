@@ -64,6 +64,27 @@ jobs:
           fi
           ls -la kit kit/android
 
+      - name: Apply signing secrets to Gradle
+        env:
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          GRADLE_FILE="kit/android/app/build.gradle"
+          if [ -z "$SIGNING_STORE_PASSWORD" ] || [ -z "$SIGNING_KEY_ALIAS" ] || [ -z "$SIGNING_KEY_PASSWORD" ]; then
+            echo "أحد أسرار التوقيع ناقص في Repository secrets"
+            exit 1
+          fi
+          python3 - <<'PY'
+          import os, pathlib
+          p = pathlib.Path("kit/android/app/build.gradle")
+          txt = p.read_text(encoding="utf-8")
+          txt = txt.replace("storePassword 'salesapp2026'", f"storePassword '{os.environ['SIGNING_STORE_PASSWORD']}'")
+          txt = txt.replace("keyAlias 'sales'", f"keyAlias '{os.environ['SIGNING_KEY_ALIAS']}'")
+          txt = txt.replace("keyPassword 'salesapp2026'", f"keyPassword '{os.environ['SIGNING_KEY_PASSWORD']}'")
+          p.write_text(txt, encoding="utf-8")
+          PY
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
